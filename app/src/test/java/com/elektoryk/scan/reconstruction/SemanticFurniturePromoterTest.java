@@ -37,8 +37,10 @@ public class SemanticFurniturePromoterTest {
     }
     @Test public void placementUsesWallEvidence(){
         ApartmentPlan p=plan();SemanticEntity e=entity(SemanticEntity.Type.TELEVISION);
+        e.minY=.8;e.maxY=1.6;
         apply(p,e);assertEquals("FLOOR",p.furniture.get(0).placement);
-        e.parentWallId="wall";apply(p,e);assertEquals("WALL",p.furniture.get(0).placement);
-        e.parentWallId="";apply(p,e);assertEquals("FLOOR",p.furniture.get(0).placement);
+        PlanWallSegment wall=new PlanWallSegment();wall.x1=0;wall.x2=5;wall.z1=wall.z2=1;p.walls.add(wall);
+        apply(p,e);assertEquals("WALL",p.furniture.get(0).placement);
+        e.minY=.1;e.maxY=.9;apply(p,e);assertEquals("FLOOR",p.furniture.get(0).placement);
     }
 }

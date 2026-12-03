@@ -30,7 +30,7 @@ public final class SemanticPlanFuser {
     private final float[] rayWorld={0f,0f,0f};
 
     public synchronized void apply(ApartmentPlan plan,List<SemanticEntity> entities,List<SemanticSceneTracker.Record> records,double yawRad){
-        if(plan==null)return;
+        if(plan==null||!Double.isFinite(yawRad))return;
         if(records!=null){
             for(ApartmentOpening o:plan.openings)classifyExisting(o,records,yawRad,plan);
             addVisualOpenings(plan,records,yawRad,SemanticLabel.DOOR);
@@ -38,6 +38,7 @@ public final class SemanticPlanFuser {
         }
         if(entities!=null){
             for(SemanticEntity e:entities){
+                if(e==null||e.type==null)continue;
                 rotateEntityInPlace(e,yawRad);
                 if(e.type==SemanticEntity.Type.DOOR||e.type==SemanticEntity.Type.WINDOW)addEntityOpening(plan,e);
             }
@@ -56,7 +57,7 @@ public final class SemanticPlanFuser {
         if(o.topY<=o.bottomY)cy=floor+1.1;
         double[][] samples={{o.centerX(),cy,o.centerZ()},{o.centerX(),floor+0.5,o.centerZ()},{o.centerX(),floor+1.7,o.centerZ()}};
         for(SemanticSceneTracker.Record r:records){
-            if(r==null||r.frame==null||r.meta==null)continue;
+            if(r==null||r.frame==null||!r.frame.validGeometry()||!SemanticSceneTracker.validMeta(r.meta))continue;
             for(double[] p:samples){SemanticLabel lab=labelAtNormalizedPoint(r,p[0],p[1],p[2],yaw);if(lab==SemanticLabel.UNKNOWN)continue;total++;if(lab==SemanticLabel.DOOR)doors++;if(lab==SemanticLabel.WINDOW)windows++;}
         }
         if(doors>=2&&doors>windows){o.type=ApartmentOpening.Type.DOOR;o.confidence=Math.max(o.confidence,Math.min(.96,.55+doors*.05));}
@@ -65,14 +66,15 @@ public final class SemanticPlanFuser {
 
     private SemanticLabel labelAtNormalizedPoint(SemanticSceneTracker.Record r,double nx,double ny,double nz,double yaw){
         double c=Math.cos(yaw),s=Math.sin(yaw);float lx=(float)(c*nx-s*nz),lz=(float)(s*nx+c*nz);float ly=(float)ny;
-        Pose inv=r.meta.pose().inverse();pointIn[0]=lx;pointIn[1]=ly;pointIn[2]=lz;inv.transformPoint(pointIn,0,pointCam,0);float depth=-pointCam[2];if(depth<.2f||depth>7f)return SemanticLabel.UNKNOWN;
+        Pose inv=r.meta.pose().inverse();pointIn[0]=lx;pointIn[1]=ly;pointIn[2]=lz;inv.transformPoint(pointIn,0,pointCam,0);float depth=-pointCam[2];if(!Float.isFinite(depth)||depth<.2f||depth>7f)return SemanticLabel.UNKNOWN;
         float u=r.meta.cx+r.meta.fx*pointCam[0]/depth,v=r.meta.cy-r.meta.fy*pointCam[1]/depth;
-        if(u<0||v<0||u>=r.meta.width||v>=r.meta.height)return SemanticLabel.UNKNOWN;return r.frame.labelAtSource(u,v);
+        return r.frame.labelAtCamera(u,v,r.meta.width,r.meta.height);
     }
 
     /** Project coherent semantic door/window components onto the nearest reconstructed wall. */
     private void addVisualOpenings(ApartmentPlan plan,List<SemanticSceneTracker.Record> records,double yaw,SemanticLabel target){
         for(SemanticSceneTracker.Record r:records){
+            if(r==null||r.frame==null||!r.frame.validGeometry()||!SemanticSceneTracker.validMeta(r.meta))continue;
             int rawTarget=SemanticLabel.modelIndexFor(target,r.frame.flavor);
             if(rawTarget<0)continue;
             for(MaskBox b:maskBoxes(r,rawTarget)){
@@ -135,7 +137,7 @@ public final class SemanticPlanFuser {
         float dx=(px-r.meta.cx)/Math.max(1f,r.meta.fx),dy=-(py-r.meta.cy)/Math.max(1f,r.meta.fy);rayLocal[0]=dx;rayLocal[1]=dy;rayLocal[2]=-1f;r.meta.pose().rotateVector(rayLocal,0,rayWorld,0);
         double c=Math.cos(yaw),s=Math.sin(yaw);double ox=c*r.meta.tx+s*r.meta.tz,oz=-s*r.meta.tx+c*r.meta.tz,oy=r.meta.ty;double rx=c*rayWorld[0]+s*rayWorld[2],rz=-s*rayWorld[0]+c*rayWorld[2],ry=rayWorld[1];
         double sx=w.x2-w.x1,sz=w.z2-w.z1;double den=cross(rx,rz,sx,sz);if(Math.abs(den)<1e-7)return null;
-        double ax=w.x1-ox,az=w.z1-oz;double t=cross(ax,az,sx,sz)/den,u=cross(ax,az,rx,rz)/den;if(t<.15||t>7.0||u<-.08||u>1.08)return null;
+        double ax=w.x1-ox,az=w.z1-oz;double t=cross(ax,az,sx,sz)/den,u=cross(ax,az,rx,rz)/den;if(!Double.isFinite(t)||!Double.isFinite(u)||t<.15||t>7.0||u<-.08||u>1.08)return null;
         Hit h=new Hit();h.wallId=w.id;h.t=t;h.u=u;h.x=ox+t*rx;h.z=oz+t*rz;h.y=oy+t*ry;return h;
     }
     private static double cross(double ax,double az,double bx,double bz){return ax*bz-az*bx;}

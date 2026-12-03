@@ -9,12 +9,27 @@ public final class SemanticFrame {
     public SemanticFrame(long ts,int w,int h,byte[] labels,SemanticLabel centerLabel,float centerShare,int sourceWidth,int sourceHeight,SemanticModelManager.Flavor flavor){
         this.timestampNs=ts;this.width=w;this.height=h;this.labels=labels;this.centerLabel=centerLabel;this.centerShare=centerShare;this.sourceWidth=sourceWidth;this.sourceHeight=sourceHeight;this.flavor=flavor;
     }
-    public int rawLabelAtSource(float x,float y){
-        if(labels==null||labels.length==0||sourceWidth<=0||sourceHeight<=0)return -1;
-        int ix=Math.max(0,Math.min(width-1,(int)(x/sourceWidth*width)));int iy=Math.max(0,Math.min(height-1,(int)(y/sourceHeight*height)));return labels[iy*width+ix]&0xff;
+    public boolean validGeometry(){
+        return labels!=null&&width>0&&height>0&&sourceWidth>0&&sourceHeight>0
+                &&(long)width*height==labels.length&&labels.length<=1_000_000
+                &&flavor!=null&&flavor!=SemanticModelManager.Flavor.NONE&&centerLabel!=null
+                &&Float.isFinite(centerShare)&&centerShare>=0&&centerShare<=1;
     }
-    public SemanticLabel labelAtSource(float x,float y){return SemanticLabel.fromModelIndex(rawLabelAtSource(x,y),flavor);}
-    public int maskX(float sourceX){return Math.max(0,Math.min(width-1,(int)(sourceX/sourceWidth*width)));}
-    public int maskY(float sourceY){return Math.max(0,Math.min(height-1,(int)(sourceY/sourceHeight*height)));}
-    public SemanticLabel labelAtMask(int x,int y){if(x<0||y<0||x>=width||y>=height)return SemanticLabel.UNKNOWN;return SemanticLabel.fromModelIndex(labels[y*width+x]&0xff,flavor);}
+    public int rawLabelAtSource(float x,float y){
+        if(!validGeometry())return -1;
+        int ix=maskX(x),iy=maskY(y);return ix<0||iy<0?-1:labels[iy*width+ix]&0xff;
+    }
+    public SemanticLabel labelAtSource(float x,float y){int raw=rawLabelAtSource(x,y);return raw<0?SemanticLabel.UNKNOWN:SemanticLabel.fromModelIndex(raw,flavor);}
+    // RGB source and camera-intrinsics dimensions may differ. Use a single normalized mapping.
+    public static int pixelToMask(float pixel,int cameraExtent,int maskExtent){
+        if(!Float.isFinite(pixel)||cameraExtent<=0||maskExtent<=0||pixel<0||pixel>=cameraExtent)return -1;
+        return Math.min(maskExtent-1,(int)((double)pixel*maskExtent/cameraExtent));
+    }
+    public int maskX(float sourceX){return pixelToMask(sourceX,sourceWidth,width);}
+    public int maskY(float sourceY){return pixelToMask(sourceY,sourceHeight,height);}
+    public SemanticLabel labelAtCamera(float x,float y,int cameraWidth,int cameraHeight){
+        if(!validGeometry())return SemanticLabel.UNKNOWN;
+        return labelAtMask(pixelToMask(x,cameraWidth,width),pixelToMask(y,cameraHeight,height));
+    }
+    public SemanticLabel labelAtMask(int x,int y){if(!validGeometry()||x<0||y<0||x>=width||y>=height)return SemanticLabel.UNKNOWN;return SemanticLabel.fromModelIndex(labels[y*width+x]&0xff,flavor);}
 }

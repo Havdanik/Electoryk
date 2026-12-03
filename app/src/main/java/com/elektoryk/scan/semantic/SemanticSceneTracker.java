@@ -210,8 +210,8 @@ public final class SemanticSceneTracker {
     }
 
     public synchronized void integrate(SemanticFrame frame,ScanVisualKeyframeRecorder.Meta meta,ArCoreDepthCollector.DepthEvidenceFrame ev){
-        if(frame==null||meta==null||frame.labels==null||frame.width<=0||frame.height<=0||frame.sourceWidth<=0||frame.sourceHeight<=0||(long)frame.width*frame.height!=frame.labels.length||frame.labels.length>1000000)return;
-        if(meta.width<=0||meta.height<=0||!finite(meta.fx)||!finite(meta.fy)||!finite(meta.cx)||!finite(meta.cy)||meta.fx<=0||meta.fy<=0)return;
+        if(frame==null||!frame.validGeometry()||!validMeta(meta))return;
+        if(frame.timestampNs>0&&meta.timestampNs>0&&frame.timestampNs!=meta.timestampNs)return;
         if(frame.timestampNs>0&&lastIntegratedTimestampNs>0&&frame.timestampNs<=lastIntegratedTimestampNs)return;
         lastIntegratedTimestampNs=Math.max(lastIntegratedTimestampNs,frame.timestampNs);
         latest=frame;updateCenterConsensus(frame);
@@ -227,7 +227,9 @@ public final class SemanticSceneTracker {
             int o=i*3;float x=ev.localXyz[o],y=ev.localXyz[o+1],z=ev.localXyz[o+2];if(!finite(x)||!finite(y)||!finite(z))continue;
             src[0]=x;src[1]=y;src[2]=z;inv.transformPoint(src,0,cam,0);float depth=-cam[2];if(!finite(depth)||depth<0.20f||depth>6.5f)continue;
             float u=meta.cx+meta.fx*cam[0]/depth,v=meta.cy-meta.fy*cam[1]/depth;if(!finite(u)||!finite(v)||u<0||v<0||u>=meta.width||v>=meta.height)continue;
-            int mx=frame.maskX(u*frame.sourceWidth/meta.width),my=frame.maskY(v*frame.sourceHeight/meta.height),raw=frame.labels[my*frame.width+mx]&0xff,comp=comps[my*frame.width+mx];if(comp<0)continue;
+            int mx=SemanticFrame.pixelToMask(u,meta.width,frame.width),my=SemanticFrame.pixelToMask(v,meta.height,frame.height);
+            if(mx<0||my<0)continue;
+            int raw=frame.labels[my*frame.width+mx]&0xff,comp=comps[my*frame.width+mx];if(comp<0)continue;
             // Erode one semantic-mask pixel at class boundaries. Depth pixels on silhouettes often
             // belong to the wall behind an object and were the main source of giant false 3D boxes.
             if(mx>0&&my>0&&mx+1<frame.width&&my+1<frame.height){int ii=my*frame.width+mx;if((frame.labels[ii-1]&255)!=raw||(frame.labels[ii+1]&255)!=raw||(frame.labels[ii-frame.width]&255)!=raw||(frame.labels[ii+frame.width]&255)!=raw)continue;}
@@ -593,6 +595,11 @@ public final class SemanticSceneTracker {
     private static SemanticEntity copy(SemanticEntity x){SemanticEntity e=new SemanticEntity();e.id=x.id;e.type=x.type;e.label=x.label;e.minX=x.minX;e.maxX=x.maxX;e.minY=x.minY;e.maxY=x.maxY;e.minZ=x.minZ;e.maxZ=x.maxZ;e.confidence=x.confidence;e.observations=x.observations;e.supportPoints=x.supportPoints;e.lastSeenNs=x.lastSeenNs;e.visualOnly=x.visualOnly;e.parentWallId=x.parentWallId;e.rotationDeg=x.rotationDeg;e.orientedWidthM=x.orientedWidthM;e.orientedDepthM=x.orientedDepthM;e.fusedCenterX=x.fusedCenterX;e.fusedCenterY=x.fusedCenterY;e.fusedCenterZ=x.fusedCenterZ;e.fusedCenterValid=x.fusedCenterValid;return e;}
     private static ScanVisualKeyframeRecorder.Meta copyMeta(ScanVisualKeyframeRecorder.Meta m){ScanVisualKeyframeRecorder.Meta x=new ScanVisualKeyframeRecorder.Meta();x.file=m.file;x.depthFile=m.depthFile;x.depthW=m.depthW;x.depthH=m.depthH;x.width=m.width;x.height=m.height;x.fx=m.fx;x.fy=m.fy;x.cx=m.cx;x.cy=m.cy;x.tx=m.tx;x.ty=m.ty;x.tz=m.tz;x.qx=m.qx;x.qy=m.qy;x.qz=m.qz;x.qw=m.qw;x.timestampNs=m.timestampNs;return x;}
     private static long framePixels(SemanticFrame f){return f==null?0L:Math.max(0L,(long)f.width*(long)f.height);}
+    public static boolean validMeta(ScanVisualKeyframeRecorder.Meta m){
+        if(m==null||m.width<=0||m.height<=0||!finite(m.fx)||!finite(m.fy)||!finite(m.cx)||!finite(m.cy)||m.fx<=0||m.fy<=0||!finite(m.tx)||!finite(m.ty)||!finite(m.tz)||!finite(m.qx)||!finite(m.qy)||!finite(m.qz)||!finite(m.qw))return false;
+        double q=(double)m.qx*m.qx+(double)m.qy*m.qy+(double)m.qz*m.qz+(double)m.qw*m.qw;
+        return q>=.9&&q<=1.1;
+    }
     private static boolean finite(float v){return !Float.isNaN(v)&&!Float.isInfinite(v);}
     public static SemanticEntity.Type toType(SemanticLabel x){
         switch(x){

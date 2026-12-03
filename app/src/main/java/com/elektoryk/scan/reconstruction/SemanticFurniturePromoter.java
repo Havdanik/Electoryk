@@ -3,6 +3,7 @@ package com.elektoryk.scan.reconstruction;
 import com.elektoryk.scan.model.ApartmentPlan;
 import com.elektoryk.scan.model.FurnitureItem;
 import com.elektoryk.scan.model.RoomZone;
+import com.elektoryk.scan.model.PlanWallSegment;
 import com.elektoryk.scan.model.RoomFootprint;
 import com.elektoryk.scan.model.SemanticEntity;
 
@@ -41,7 +42,7 @@ public final class SemanticFurniturePromoter {
             f.type=ft;f.name=e.label;f.assetKey="SEMANTIC_"+e.type.name();
             f.x=x;f.z=z;f.y=Math.max(0,y);f.widthM=w;f.depthM=d;f.heightM=h;f.rotationDeg=e.rotationDeg;
             f.blocksElectricalPlacement=e.type!=SemanticEntity.Type.CURTAIN&&e.type!=SemanticEntity.Type.LAMP;
-            f.placement=placement(e,y);
+            f.placement=placement(plan,e,x,z,y);
             f.roomId=r.id;
         }
     }
@@ -58,10 +59,27 @@ public final class SemanticFurniturePromoter {
             default: return true;
         }
     }
-    static String placement(SemanticEntity e,double y){
-        // Require observed wall association for elevated furniture rather than assuming all TVs hang.
-        boolean wall=e.parentWallId!=null&&!e.parentWallId.isEmpty();
-        if(wall&&(e.type==SemanticEntity.Type.MIRROR||e.type==SemanticEntity.Type.SHELF||e.type==SemanticEntity.Type.TELEVISION||e.type==SemanticEntity.Type.RADIATOR||e.type==SemanticEntity.Type.SINK))return "WALL";
+    static String placement(ApartmentPlan plan,SemanticEntity e,double x,double z,double y){
+        // A semantic class alone cannot establish mounting. Require a nearby wall plus
+        // elevation for TV/shelf/sink; mirror/radiator may extend down to floor level.
+        switch(e.type){
+            case TELEVISION: case SHELF: case SINK: if(y<.25)return "FLOOR";break;
+            case MIRROR: case RADIATOR: break;
+            default: return "FLOOR";
+        }
+        double angle=Math.toRadians(e.rotationDeg),ux=Math.cos(angle),uz=Math.sin(angle);
+        for(PlanWallSegment wall:plan.walls){
+            if(wall==null)continue;
+            double dx=wall.x2-wall.x1,dz=wall.z2-wall.z1,len=Math.hypot(dx,dz);
+            if(!Double.isFinite(len)||len<.2)continue;
+            double tx=dx/len,tz=dz/len,nx=-tz,nz=tx;
+            double along=(x-wall.x1)*tx+(z-wall.z1)*tz;
+            if(!Double.isFinite(along)||along<-.15||along>len+.15)continue;
+            double halfNormal=.5*(Math.abs(nx*ux+nz*uz)*e.widthM()+Math.abs(-nx*uz+nz*ux)*e.depthM());
+            double distance=Math.abs((x-wall.x1)*nx+(z-wall.z1)*nz);
+            double thickness=Double.isFinite(wall.thicknessM)?Math.max(0,Math.min(.5,wall.thicknessM)):0;
+            if(Double.isFinite(distance)&&Double.isFinite(halfNormal)&&distance<=halfNormal+thickness*.5+.15&&distance>=Math.max(0,halfNormal-thickness*.5-.15))return "WALL";
+        }
         return "FLOOR";
     }
     private FurnitureItem.Type map(SemanticEntity.Type t){
