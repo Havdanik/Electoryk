@@ -1,0 +1,31 @@
+name: Clean legacy APK artifacts (no compilation)
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: legacy-artifact-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Remove only the inventoried legacy artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Preserve the last downloadable APK until a new manual release is available.
+          echo "Preserving artifact 15104613902 (ElektorykScan-debug-apk) from run 45796485320."
+          current="$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[].id')"
+          deleted=0
+          for id in 15105007001 15104856501 15104050839 15103905644 15102668491 15101007781 15099843666 15098416530; do
+            if grep -Fxq "$id" <<< "$current"; then
+              gh api --method DELETE "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+              deleted=$((deleted+1))
+            fi
+          done
+          echo "Deleted $deleted inventoried legacy artifacts. No compilation, cache deletion or release deletion." >> "$GITHUB_STEP_SUMMARY"
