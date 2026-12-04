@@ -1,10 +1,9 @@
 name: Build ElektorykScan APK
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
+
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -129,8 +128,20 @@ jobs:
       - name: Compile debug APK
         run: |
           gradle --no-daemon --stacktrace assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ElektorykScan-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+      - name: Publish ElektorykScan APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="elektorykscan-ci-${GITHUB_SHA:0:12}"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/debug/*.apk)
+          [[ ${#apks[@]} -eq 1 && -s "${apks[0]}" ]] || { echo '::error::Expected exactly one nonempty APK'; exit 1; }
+          OUT="$RUNNER_TEMP/ElektorykScan-debug.apk"
+          cp -- "${apks[0]}" "$OUT"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ElektorykScan debug APK ${GITHUB_SHA:0:12}" --notes "Manual build from $GITHUB_SHA. Debug APK." --prerelease
+          fi
+          gh release upload "$TAG" "$OUT" --clobber --repo "$GITHUB_REPOSITORY"
+          echo "APK available in GitHub Releases: $TAG" >> "$GITHUB_STEP_SUMMARY"
